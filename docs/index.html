@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Overview - Micro Radar</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav><b>Micro Radar</b><a href="index.html" aria-current="page">Overview</a><a href="tools.html">Tools and libraries</a><a href="programming-model.html">Programming model</a><a href="graphics-and-emulator.html">Graphics and emulator</a><a href="setup-and-upload.html">Setup and upload</a></nav>
+<main>
+<h1>Overview</h1>
+<p class="lead">A desk-sized display of the aircraft around you, on a low-cost ESP32 board with a built-in screen.</p>
+
+<figure><img class="screen" src="images/sim-srq.png" width="240" height="320" alt="Radar screen with aircraft around Sarasota and one selected">
+<figcaption>Output of our code in the desktop emulator: recorded OpenSky traffic around SRQ, with one aircraft tapped.</figcaption></figure>
+
+<h2>What it does</h2>
+<p>The board joins your Wi-Fi, asks the <a href="https://opensky-network.org/">OpenSky Network</a> for aircraft in a box around the chosen airport, and draws them on a rotating-sweep radar. OpenSky's daily quota allows a request only every 22 seconds (registered) or 218 seconds (anonymous), so between requests the program moves each aircraft along its last known track and speed.</p>
+
+<h3>Controls</h3>
+<div class="scroll"><table><tr><th>Touch</th><th>Result</th></tr>
+<tr><td>Airport button</td><td>List of airports: SRQ (the default), TPA, PIE, RSW, MCO, MIA, plus HOME if you entered coordinates on the settings page</td></tr>
+<tr><td>+ and -</td><td>Zoom in and out: 5, 10, 20, 40 or 80 nautical miles to the outer ring. The inner ring is half that.</td></tr>
+<tr><td>MENU</td><td>Turn the sweep and labels on or off; show planes or dots</td></tr>
+<tr><td>An aircraft</td><td>Details in the bottom panel. Tap empty space to clear.</td></tr></table></div>
+<p>Choices are remembered across restarts. To change the airport list, edit <code>src/app/Airports.h</code>.</p>
+<p>Altitude is pressure altitude, as aircraft transmit it, so it can differ from true height by a few hundred feet and can read below zero near sea level.</p>
+
+<h2>Where the code came from</h2>
+<p>Anthony Sturdy wrote the original <a href="https://github.com/AnthonySturdy/micro-radar">micro-radar</a> (MIT licence, kept in <code>src/LICENSE</code>). Abid <a href="https://abidcg.blogspot.com/2026/07/micro-radar-cyd.html">ported it to this board</a>. The downloads in <code>files/</code> are that port, and his illustrated PDF guide is available from the same article; v2 adds freely rotating aircraft icons and fixes a boot crash on new boards. Ours starts from v2 and is split so the same program runs on the board and on a Mac.</p>
+
+<h3>What we changed, and why</h3>
+<div class="scroll"><table><tr><th>Original v2</th><th>Ours</th></tr><tr><td>Library and platform versions float. As of January 2027 it <b>no longer compiles</b>: PlatformIO now selects Arduino core 4, which removed <code>VSPI_HOST</code>.</td><td>Every version is pinned in <code>platformio.ini</code>.</td></tr><tr><td>Any HTTP reply counts as success, so a 429 or 401 erases every aircraft.</td><td>Errors keep the current picture, appear on the status line, and honour the server's retry time.</td></tr><tr><td>One degree of longitude is drawn as long as one of latitude, which stretches the map east-west away from the equator.</td><td>Scaled by cos(latitude). Rings are true circles on the ground, and aircraft move the way they point.</td></tr><tr><td>Box coordinates are rounded to 2 decimals (about 1 km).</td><td>4 decimals.</td></tr><tr><td>Aircraft with no reported position are plotted at 0&deg;, 0&deg;.</td><td>Skipped.</td></tr><tr><td>With no location saved, it tracks the sea off West Africa.</td><td>Starts at SRQ.</td></tr>
+<tr><td>The display freezes during each request.</td><td>Requests run on a second thread.</td></tr>
+<tr><td>Each reply is held in memory whole, twice.</td><td>Parsed as it arrives, one aircraft at a time.</td></tr>
+<tr><td>Metres and metres per second; no touch; labels overlap.</td><td>Feet and knots; touch controls; labels avoid each other.</td></tr><tr><td>Settings are re-read from flash on every frame, through an object shared with the web server's task.</td><td>Read once at boot. Each access opens its own handle.</td></tr><tr><td>The board restarts before the "Saved" reply is sent.</td><td>Replies, then restarts.</td></tr></table></div>
+<h2>The board: ESP32-2432S028R</h2>
+<p>Widely known as the "Cheap Yellow Display" or CYD. Everything needed is on one PCB, so there is no wiring or soldering.</p>
+<div class="scroll"><table><tr><th>Part</th><th>Detail</th></tr><tr><td>Processor</td><td>ESP32-WROOM-32: two Xtensa LX6 cores at 240 MHz</td></tr><tr><td>Memory</td><td>520 KB SRAM, of which roughly 300 KB is usable by a program. <b>No PSRAM.</b> This is the tightest limit.</td></tr><tr><td>Flash</td><td>4 MB. Our layout gives the program 3 MB; the firmware uses 1.36 MB.</td></tr><tr><td>Radio</td><td>Wi-Fi 802.11 b/g/n, <b>2.4 GHz only</b>, and Bluetooth 4.2</td></tr><tr><td>Screen</td><td>2.8 inch, 240 &times; 320, 16-bit colour, ILI9341 controller on SPI (ST7789 on some revisions)</td></tr><tr><td>Touch</td><td>Resistive, XPT2046 controller. Needs firm pressure; reports one point.</td></tr><tr><td>USB</td><td>USB-to-serial chip (CH340) for power, flashing and logs. It is not native USB.</td></tr><tr><td>Also on board</td><td>microSD slot, RGB LED, light sensor, speaker amplifier, BOOT and RESET buttons</td></tr></table></div>
+<p>The <a href="https://www.amazon.com/dp/B0BVFXR313">seller's listing</a> has a labelled photo of the back and a dimension drawing. Mounting holes are 78 &times; 42 mm apart.</p>
+
+<h3>Pins</h3>
+<div class="scroll"><table><tr><th>Function</th><th>GPIO</th><th>Notes</th></tr><tr><td>Screen SPI</td><td>SCK 14, MOSI 13, MISO 12, CS 15, DC 2</td><td>No reset pin; it shares the board reset</td></tr><tr><td>Backlight</td><td>21</td><td>PWM dimmable</td></tr><tr><td>Touch</td><td>CLK 25, MOSI 32, MISO 39, CS 33, IRQ 36</td><td>Separate pins from the screen</td></tr><tr><td>microSD</td><td>CS 5, SCK 18, MISO 19, MOSI 23</td><td>Free: we leave its SPI host unused</td></tr><tr><td>RGB LED</td><td>R 4, G 16, B 17</td><td>Active low</td></tr><tr><td>Light sensor</td><td>34</td><td>Analogue input</td></tr><tr><td>Speaker</td><td>26</td><td>DAC output through the amplifier</td></tr><tr><td>BOOT button</td><td>0</td><td>Usable as a button while running</td></tr><tr><td>Free for your use</td><td>22, 27, 35</td><td>On connectors P3 and CN1. 35 is input only, with no pull-up.</td></tr></table></div>
+<h3>Board revisions</h3>
+<p>Boards with the same model number ship with different screens. One micro-USB socket normally means an ILI9341 screen; <b>micro-USB plus USB-C, like ours, normally means ST7789</b>. The default build is for the two-socket board. If yours differs, see <a href="setup-and-upload.html#variants">picking the right build</a>.</p>
+<p>The installation manual from the <a href="https://www.amazon.com/dp/B0BVFXR313">seller</a> shows the older one-socket board and uses the Windows Arduino IDE. Its board settings agree with ours (ESP32 Dev Module, 4 MB flash, no PSRAM), and we don't need its steps.</p>
+<div class="note"><b>USB-C cable trap.</b> On two-socket boards the USB-C port is reported to lack the resistors that a USB-C to USB-C cable relies on, so the board stays dead. Use a USB-A to USB-C cable or adapter, or the micro-USB socket.</div>
+<p>Pin and revision data: <a href="https://github.com/witnessmenow/ESP32-Cheap-Yellow-Display">ESP32-Cheap-Yellow-Display</a>, the community reference for this board.</p>
+
+<h2>Project layout</h2>
+<pre><code>platformio.ini        build targets and pinned versions
+sim.example.json      copy to sim.json for your emulator settings
+credentials.json      your OpenSky login, used by both targets; not in git
+docs/                 these pages
+files/                the original downloads, untouched
+src/
+  app/                the program; runs on both targets
+  platform/cyd/       ESP32 host: display pins, Wi-Fi, HTTP, settings page
+  platform/sim/       Mac host: window, HTTP, recorded samples
+  test/               unit tests, run on the Mac</code></pre>
+
+</main>
+</body>
+</html>

@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Programming model - Micro Radar</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav><b>Micro Radar</b><a href="index.html">Overview</a><a href="tools.html">Tools and libraries</a><a href="programming-model.html" aria-current="page">Programming model</a><a href="graphics-and-emulator.html">Graphics and emulator</a><a href="setup-and-upload.html">Setup and upload</a></nav>
+<main>
+<h1>Programming model</h1>
+<p class="lead">No operating system in the desktop sense, one address space, and a loop that you own.</p>
+
+<h2>How a program runs</h2>
+<p>You write C++17. The compiler links your code, the Arduino core, Espressif's SDK and the FreeRTOS kernel into one image, which the board runs directly from flash. There are no processes, no memory protection and no dynamic loading. A crash prints a register dump to the serial port and reboots.</p>
+<p>The Arduino convention is two functions: <code>setup()</code> runs once, then <code>loop()</code> is called forever.</p>
+<pre><code>void loop()
+{
+    ConfigServer::RestartIfRequested();
+    app.Frame(millis(), ReadTouch());
+    LogMemory();
+    delay(1);               // lets the idle task run, which feeds the watchdog
+}</code></pre>
+<p>Underneath, FreeRTOS schedules preemptive tasks over two cores. Wi-Fi runs on core 0 and your loop on core 1. We add one task of our own, for network requests, on core 0. Library callbacks can also arrive on other tasks: our settings-page handlers run on the AsyncTCP task, so they only write settings and raise an atomic flag that the loop checks.</p>
+
+<h2>Habits to adjust</h2>
+<h3>Memory is the budget</h3>
+<p>Free memory matters less than the <em>largest contiguous block</em>. A full-screen 16-bit frame is 153,600 bytes, which this board generally cannot allocate in one piece once Wi-Fi is running. An HTTPS connection needs roughly 40 to 50 KB while open. Hence our choices:</p>
+<ul>
+<li>The off-screen buffer covers only the 240 &times; 240 radar area, at 8 bits per pixel: 57,600 bytes. It is allocated once at boot and never freed.</li>
+<li>OpenSky replies are parsed as they arrive. About 125 bytes of text, one aircraft, is held at a time. At most 200 aircraft are kept, and a "+" after the count shows when there were more.</li>
+</ul>
+<h3>Blocking stops everything on that thread</h3>
+<p><code>loop()</code> draws, so it must never wait. An HTTPS request can take a second or more on this chip, so <code>FetchWorker</code> makes it on a second thread. It is a plain <code>std::thread</code>, which Espressif implements as a FreeRTOS task, so the emulator runs the same threading code.</p>
+<p>The two sides exchange only a request and a reply, under one mutex. Each request carries a generation number. Changing airport raises the number, so a late reply for the previous airport is recognised and dropped.</p>
+<p>A task's stack is fixed at creation. The default, about 3 KB, is too small for a TLS handshake, so the ESP32 host asks for 12 KB.</p>
+<h3>Time is a wrapping 32-bit counter</h3>
+<p><code>millis()</code> wraps every 49.7 days. Compare durations, <code>now - start &gt;= interval</code>, never <code>now &gt;= deadline</code>. The unsigned subtraction stays correct across the wrap.</p>
+<h3>Flash holds the settings</h3>
+<p>Settings live in NVS, a small key-value store in its own flash partition. They survive reflashing. Flash wears with writes, so write on change only.</p>
+
+<h2>How our code is organised</h2>
+<div class="stack">
+<div class="all">app/ &mdash; RadarApp, RadarView, LabelLayout, FetchWorker, OpenSkyClient, StatesParser<small>plain C++, LovyanGFX and ArduinoJson; no Arduino headers</small></div>
+<div>platform/cyd<small>CydDisplay, ArduinoHttp, NvsSettings, ConfigServer</small></div>
+<div>platform/sim<small>SDL window, CurlHttp, settings file, replay</small></div>
+<div>ESP32 and panel</div><div>macOS</div>
+</div>
+<p>The app is given three things: a display, an <code>HttpClient</code> and <code>Settings</code>. The last two are small interfaces in <code>app/Platform.h</code>. The display needs no interface of ours, because LovyanGFX's base class already covers the real panel, the window and in-memory images.</p>
+<p>The app never reads the clock. Each host passes the time and touch state into <code>Frame()</code>, so tests and screenshots can run on a fake clock and give identical results every time.</p>
+
+<h3>One frame</h3>
+<ol>
+<li>Handle a tap, if there is one. Collect a finished reply, if there is one, and merge it by aircraft address; anything missing from it is dropped. If a fetch is due, hand it to the worker.</li>
+<li>Predict each aircraft's position from speed and track, easing from the previous estimate for about 7 seconds after an update.</li>
+<li>Twice a second, choose label positions: eight places around each icon, keeping the last choice if it still fits. If a full label won't fit, show only the callsign; if that won't, show nothing.</li>
+<li>Draw sweep, rings, labels and icons into the buffer, then copy it to the screen. Redraw the button bar and bottom panel only if they changed.</li>
+</ol>
+
+<h2>The data source</h2>
+<p><code>GET https://opensky-network.org/api/states/all?lamin=&hellip;&amp;lamax=&hellip;&amp;lomin=&hellip;&amp;lomax=&hellip;</code> returns each aircraft as a positional array; <code>app/Aircraft.h</code> lists the indices. Units are metres and metres per second.</p>
+<div class="scroll"><table><tr><th>Access</th><th>Credits per day</th><th>Our interval at 1 credit</th></tr><tr><td>Anonymous</td><td>400</td><td>218 s</td></tr><tr><td>Registered (free)</td><td>4,000</td><td>22 s</td></tr><tr><td>Feeding data to OpenSky</td><td>8,000</td><td>We don't detect this tier; 22 s</td></tr></table></div>
+<p>A request costs 1 credit up to 25 square degrees, 2 up to 100, 3 up to 400, then 4. Every range we offer costs 1. Zooming out or changing airport makes an extra request; zooming in does not. Registered access uses OAuth2 client credentials with 30-minute tokens. Source: <a href="https://openskynetwork.github.io/opensky-api/rest.html">OpenSky REST documentation</a>.</p>
+<div class="note"><b>Security, as it stands.</b> The board encrypts its traffic but does not verify the server's certificate, as in the original. Someone controlling your network could capture the OpenSky secret. The settings page is plain HTTP with no password. Both are acceptable on a home network for a free API key, and both are worth fixing before reusing this code for anything sensitive.</div>
+
+</main>
+</body>
+</html>

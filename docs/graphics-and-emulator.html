@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Graphics and emulator - Micro Radar</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav><b>Micro Radar</b><a href="index.html">Overview</a><a href="tools.html">Tools and libraries</a><a href="programming-model.html">Programming model</a><a href="graphics-and-emulator.html" aria-current="page">Graphics and emulator</a><a href="setup-and-upload.html">Setup and upload</a></nav>
+<main>
+<h1>Graphics and emulator</h1>
+<p class="lead">Yes, it runs locally, with the same drawing code. The emulator is built and working.</p>
+
+<h2>How pixels reach the screen</h2>
+<p>There is no GPU, compositor or display server. The panel's controller has its own memory for 240 &times; 320 pixels and refreshes the glass from it. We send commands over SPI: "set this rectangle as the target", then the colours for it. Whatever we send stays until overwritten.</p>
+<p>The bus runs at 40 MHz, so 16-bit pixels have a hard cost:</p>
+<div class="scroll"><table><tr><th>Update</th><th>Pixels</th><th>Minimum time</th><th>Ceiling</th></tr><tr><td>Full screen</td><td>76,800</td><td>31 ms</td><td>32 fps</td></tr><tr><td>Our radar square</td><td>57,600</td><td>23 ms</td><td>43 fps</td></tr><tr><td>Bottom panel text</td><td>7,488</td><td>3 ms</td><td></td></tr></table></div>
+<p>Drawing directly to the panel would flicker, because you would see the erase before the redraw. So we draw each frame in a RAM buffer, which LovyanGFX calls a <em>sprite</em>, then send it in one transfer. The button bar and bottom panel sit outside the radar square and are drawn only when they change.</p>
+<pre><code>canvas.fillScreen(black);                                // RAM
+canvas.drawLine(x0, y0, x1, y1, green);                  // RAM
+icon.pushRotateZoom(&amp;canvas, x, y, heading, 1, 1, key);  // RAM to RAM
+canvas.pushSprite(0, 34);                                // RAM to panel</code></pre>
+<p>The buffer uses 8-bit colour (3 bits red, 3 green, 2 blue), which leaves only eight levels of green. That is why the sweep trail fades in visible steps. The emulator shows the same steps, since it runs the same conversion.</p>
+
+<h2>Emulator options</h2>
+<div class="scroll"><table><tr><th>Approach</th><th>Shares our drawing code</th><th>Strengths</th><th>Limits</th></tr><tr><td><b>1. LovyanGFX on SDL2</b><br>built, recommended</td><td>All of it</td><td>Native speed and debugger, live data, instant rebuilds, scriptable screenshots, free</td><td>Doesn't model memory limits, timing or ESP32-only code</td></tr><tr><td><b>2. LovyanGFX on WebAssembly</b><br>workable, not built</td><td>All of it</td><td>Runs in a browser page, so it can be shared or embedded in HTML docs</td><td>Needs Emscripten, a browser host layer and a small proxy: OpenSky only permits browser calls from its own site</td></tr><tr><td><b>3. <a href="https://docs.wokwi.com/">Wokwi</a></b><br>good complement</td><td>Runs the actual firmware</td><td>Simulates the ESP32, an ILI9341 and Wi-Fi, so it covers the code option 1 skips</td><td>Third-party service; some features are paid. Slower to iterate. Not tried here.</td></tr><tr><td><b>4. <a href="https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-guides/tools/qemu.html">Espressif QEMU</a></b><br>poor fit</td><td>Partly</td><td>Official, runs real firmware, good for automated logic tests</td><td>Its display is a special virtual framebuffer, not this board's SPI panel, so it needs a different driver</td></tr><tr><td><b>5. Rewrite the display in HTML canvas or OpenGL</b><br>not advised</td><td>None</td><td>Familiar tools</td><td>Two implementations that drift apart; you would be testing the copy</td></tr></table></div>
+<p>SDL2 is the window layer here in the way you were considering OpenGL: it puts the finished pixels on screen. What matters is that the library above it, and everything we write on top, is the same source code as on the board.</p>
+<p><b>Suggested path:</b> use option 1 daily. Add option 3 if you want to test firmware without hardware. Add option 2 when you want something to show in a browser; the app code would not change.</p>
+
+<h2>Using it</h2>
+<pre><code>cp sim.example.json sim.json       # optional: airport, range, display
+pio run -e sim
+.pio/build/sim/program</code></pre>
+<div class="scroll"><table><tr><th>Option</th><th>Effect</th></tr><tr><td><code>--airport TPA --range 40</code></td><td>Override the starting airport and range (nautical miles)</td></tr>
+<tr><td><code>--lat 51.47 --lon -0.45</code></td><td>Centre anywhere; it appears in the list as HOME</td></tr><tr><td><code>--replay src/platform/sim/samples/srq.json</code></td><td>Use recorded traffic: no network, no credits. <code>london.json</code> is a crowded sky, for testing labels; use it with the coordinates above.</td></tr><tr><td><code>--record my-traffic.json</code></td><td>Save live replies for later replay</td></tr><tr><td><code>--shot out.png --at 5000</code></td><td>No window; write the screen as it looks at 5,000 ms and exit</td></tr><tr><td><code>--tap 30,15</code></td><td>With <code>--shot</code>: press the screen there first. Repeat it for a sequence, such as opening the airport list and picking one.</td></tr>
+<tr><td><code>--scale 3</code></td><td>Window size. Keys 1 to 6 also change it while running; L and R rotate.</td></tr><tr><td><code>--config file.json</code></td><td>Use another settings file</td></tr></table></div>
+<p>Click to touch. Changes made on screen last until you quit; the settings file is never written.</p>
+<p>The emulator logs in to OpenSky with <code>credentials.json</code> if it is in the folder you run from, unless the settings file has its own ID. Git ignores both files. Each launch without <code>--replay</code> spends a credit, from the same allowance as the board if they share an account or, anonymously, an IP address.</p>
+<p>With <code>--replay</code>, <code>--shot</code> gives byte-identical images on repeat runs. That makes automated visual comparison possible: keep a reference image and flag any change.</p>
+
+<h2>What only the board can tell you</h2>
+<ul>
+<li><b>Memory.</b> The Mac never runs out. Watch the "RAM" figure at the end of a firmware build, and the <code>[MEM]</code> line the device logs every minute.</li>
+<li><b>Speed.</b> Frame rate, and how long HTTPS requests take.</li>
+<li><b>Appearance.</b> Real colours, brightness and viewing angle. Dark greens that read well on a Mac may vanish on the panel.</li>
+<li><b>Device-only code.</b> Wi-Fi setup, the settings page and NVS storage, which are not in the emulator.</li>
+<li><b>Touch.</b> The mouse stands in for it through the same <code>getTouch()</code> call, but resistive touch is noisier and may need calibrating. The device logs each tap's position.</li>
+</ul>
+
+<h2>Reusing this for other projects</h2>
+<p>Only <code>src/app</code> is about aircraft. For a new project, copy <code>platformio.ini</code>, <code>app/Platform.h</code> and <code>platform/</code>, then replace the app class. Every new project gets the emulator, replay, screenshots and tests from the start.</p>
+<p>When a second project exists, I suggest moving the shared parts into a library that both depend on. Doing it then, with two real users, will show what belongs in it. Other boards need one new display class each; LovyanGFX already supports most ESP32 screens.</p>
+<p>For interfaces with buttons, lists and forms, consider <a href="https://lvgl.io/">LVGL</a>, a widget toolkit that can draw through LovyanGFX and also runs on SDL2. For custom graphics like this radar, LovyanGFX alone is simpler.</p>
+
+</main>
+</body>
+</html>

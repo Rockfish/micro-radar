@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Setup and upload - Micro Radar</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav><b>Micro Radar</b><a href="index.html">Overview</a><a href="tools.html">Tools and libraries</a><a href="programming-model.html">Programming model</a><a href="graphics-and-emulator.html">Graphics and emulator</a><a href="setup-and-upload.html" aria-current="page">Setup and upload</a></nav>
+<main>
+<h1>Setup and upload</h1>
+<p class="lead">From an empty Mac to a running radar. The first two steps need no hardware.</p>
+
+<div class="note"><b>Tested so far:</b> the emulator, unit tests, and compiling both firmware builds. The firmware has not yet run on a board, so treat steps 3 to 6 as the first hardware test.</div>
+
+<h2>1. Install PlatformIO and run the tests</h2>
+<pre><code>brew install platformio
+cd ~/Dev/Dev_Device/micro-radar
+pio test -e sim</code></pre>
+
+<h2>2. Run the emulator</h2>
+<pre><code>pio run -e sim
+.pio/build/sim/program --config sim.example.json --replay src/platform/sim/samples/srq.json</code></pre>
+<p>A window should open with the radar sweeping and aircraft around Sarasota. Click the buttons and aircraft to try the controls. Leave out both options for live traffic.</p>
+
+<h2>3. Connect the board</h2>
+<p>Use a cable that carries data, not a charge-only one. Then look for the port:</p>
+<pre><code>pio device list</code></pre>
+<p>Expect something like <code>/dev/cu.usbserial-110</code>. Recent macOS includes a driver for the CH340 chip. If nothing appears, try another cable first, then a USB-A adapter if you are using the USB-C socket.</p>
+
+<h2 id="variants">4. Pick the build and upload</h2>
+<p>The default build, <code>cyd_st7789</code>, is for the board with two USB sockets. If yours has only micro-USB, add <code>-e cyd</code>.</p>
+<pre><code>pio run -t upload
+pio device monitor</code></pre>
+<p>A wrong guess is harmless: the picture will look wrong, so upload the other build. Adjust the remaining cases in <code>src/platform/cyd/CydDisplay.h</code>:</p>
+<div class="scroll"><table><tr><th>Symptom</th><th>Fix</th></tr><tr><td>Black background shows as white</td><td>Set <code>cfg.invert = true</code></td></tr><tr><td>Green is right but red and blue are swapped</td><td>Set <code>cfg.rgb_order = true</code>. Our screen is all green, so you would only notice in later projects.</td></tr><tr><td>Upside down</td><td>Change <code>PANEL_ROTATION</code> by 2 (0 to 2, or 2 to 0), and <code>TOUCH_ROTATION</code> the same way if touch is then reversed</td></tr><tr><td>Mirrored</td><td>Try <code>PANEL_ROTATION</code> values 4 to 7, which are the mirrored set</td></tr><tr><td>Garbled, or only part of the screen used</td><td>Try the other build. Some blog readers also needed <code>panel_width = 320</code> and <code>panel_height = 240</code> with rotation 5 or 7.</td></tr><tr><td>Taps land in the wrong place</td><td>Watch the <code>[TAP] x,y</code> lines in the serial log while pressing the corners; they should run from 0,0 at top left to 239,319. If an axis is reversed, change <code>TOUCH_ROTATION</code>. If it is offset or compressed, adjust <code>x_min</code>, <code>x_max</code>, <code>y_min</code> and <code>y_max</code>.</td></tr>
+<tr><td>Backlight on, nothing drawn</td><td>Try the other build, then lower <code>freq_write</code> to 27000000</td></tr><tr><td>Totally dark, but the serial log runs</td><td>A few clones put the backlight on GPIO 27: change <code>pin_bl</code></td></tr></table></div>
+<h2>5. Join your Wi-Fi</h2>
+<ol>
+<li>The screen shows a hotspot name, <code>MicroRadar-Setup</code>. Join it from a phone or the Mac.</li>
+<li>A setup page should open by itself. If not, browse to <code>http://192.168.4.1</code>.</li>
+<li>Choose your network and enter its password. It must be a 2.4 GHz network.</li>
+</ol>
+
+<h2>6. Add your OpenSky account</h2>
+<p>The radar is already running at SRQ. This step makes it update ten times as often.</p>
+<ol>
+<li>Create a free account at <a href="https://opensky-network.org/">opensky-network.org</a>, then an API client on its account page. It downloads a <code>credentials.json</code>. Save it in the top folder of this project; git ignores it there.</li>
+<li>Run <code>pio run -t upload</code> again. The build copies the login into the firmware, and updates go from every 218 seconds to every 22. To avoid rebuilding, type the ID and secret into the settings page instead; those take priority.</li>
+<li>The settings page is at <code>http://microradar.local</code>, from your normal network. If that name doesn't resolve, use the address printed in the serial log.</li>
+<li>Optional: enter your own latitude and longitude. They appear in the airport list as HOME. <b>Longitudes in the Americas are negative.</b></li>
+<li>Save. The board restarts and begins tracking.</li>
+</ol>
+<div class="note"><b>Don't share a firmware file built this way.</b> The secret can be read out of <code>.pio/build/*/firmware.bin</code>, or from the board's flash.</div>
+
+<h2>How flashing works</h2>
+<p>The ESP32 has a permanent bootloader in ROM. The flashing tool toggles two serial control lines to reset the chip into it, then writes over the same serial link. It cannot be overwritten, so a bad program never bricks the board.</p>
+<div class="scroll"><table><tr><th>Flash offset</th><th>Contents</th></tr><tr><td><code>0x1000</code></td><td>Second-stage bootloader</td></tr><tr><td><code>0x8000</code></td><td>Partition table (<code>huge_app.csv</code>)</td></tr><tr><td><code>0x9000</code></td><td>NVS: Wi-Fi and radar settings. Kept across uploads.</td></tr><tr><td><code>0x10000</code></td><td>The program, up to 3 MB. This layout has no second slot, so it cannot update itself over Wi-Fi.</td></tr></table></div>
+<h2>When something goes wrong</h2>
+<div class="scroll"><table><tr><th>Symptom</th><th>Cause and fix</th></tr><tr><td>"Wrong boot mode detected" or upload times out at "Connecting&hellip;"</td><td>Automatic reset failed. Hold BOOT, tap RESET, release BOOT, upload again.</td></tr><tr><td>Upload fails partway</td><td>Add <code>upload_speed = 115200</code> to <code>[env:cyd]</code>, which both builds use; try another cable</td></tr><tr><td>"Port is busy"</td><td>A serial monitor is still open</td></tr><tr><td>Reboots repeatedly</td><td>Read the serial log. The monitor is set up to translate crash addresses into source lines. "Brownout" means weak USB power.</td></tr><tr><td>"OpenSky: out of credits"</td><td>Quota spent. It resumes at the time the server gave.</td></tr><tr><td>Radar runs but shows 0 aircraft</td><td>Zoom out. For HOME, check the sign of your longitude.</td></tr><tr><td>Compile errors naming files that start with <code>._</code></td><td>macOS metadata files. Run <code>find src -name "._*"</code>, delete what it lists, then <code>pio run -t clean</code>.</td></tr><tr><td>Start over completely</td><td><code>pio run -t erase</code>, then upload. Erases Wi-Fi and radar settings.</td></tr></table></div>
+<h2>Working rhythm</h2>
+<ol>
+<li>Change code in <code>src/app</code> and check it in the emulator, replaying recorded traffic.</li>
+<li>Run <code>pio test -e sim</code>.</li>
+<li>Upload, then check speed, memory, touch and appearance on the board.</li>
+</ol>
+
+</main>
+</body>
+</html>

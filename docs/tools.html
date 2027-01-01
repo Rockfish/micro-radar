@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tools and libraries - Micro Radar</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav><b>Micro Radar</b><a href="index.html">Overview</a><a href="tools.html" aria-current="page">Tools and libraries</a><a href="programming-model.html">Programming model</a><a href="graphics-and-emulator.html">Graphics and emulator</a><a href="setup-and-upload.html">Setup and upload</a></nav>
+<main>
+<h1>Tools and libraries</h1>
+<p class="lead">One build tool covers the firmware, the emulator and the tests.</p>
+
+<h2>Install</h2>
+<p>You already have Homebrew, SDL2 and the system libcurl. What is missing is PlatformIO:</p>
+<pre><code>brew install platformio
+pio --version</code></pre>
+<p>The first build downloads the ESP32 compiler and libraries into <code>~/.platformio</code>. Expect several GB and several minutes, once. The VS Code "PlatformIO IDE" extension is optional; it adds buttons and completion over the same command line.</p>
+
+<h2>Why PlatformIO</h2>
+<div class="scroll"><table><tr><th>Option</th><th>Assessment</th></tr><tr><td><b>PlatformIO</b> (chosen)</td><td>Declarative project file, pinned dependencies, several targets per project including native Mac programs, built-in test runner. The original project uses it too.</td></tr><tr><td>Arduino IDE or <code>arduino-cli</code></td><td>Easiest first blink. Libraries are installed globally, versions are harder to pin per project, and there is no native target for an emulator.</td></tr><tr><td>ESP-IDF</td><td>Espressif's own SDK with CMake and full control. More setup and code for the same result here. Arduino is a layer on top of it, so its APIs remain callable when you need them.</td></tr></table></div>
+<h2>Pinned versions</h2>
+<div class="scroll"><table><tr><th>Component</th><th>Version</th><th>Used for</th></tr><tr><td><code>espressif32</code> platform</td><td>8.0.0</td><td>Compiler, flasher and Arduino core 3.3.12</td></tr><tr><td><a href="https://github.com/lovyan03/LovyanGFX">LovyanGFX</a></td><td>1.3.3</td><td>All drawing. Drives the real panel and the SDL2 window.</td></tr><tr><td><a href="https://arduinojson.org/">ArduinoJson</a></td><td>7.4.3</td><td>Parsing OpenSky replies</td></tr><tr><td><a href="https://github.com/tzapu/WiFiManager">WiFiManager</a></td><td>2.0.17</td><td>First-boot hotspot for entering Wi-Fi details (device only)</td></tr><tr><td><a href="https://github.com/ESP32Async/ESPAsyncWebServer">ESPAsyncWebServer</a> and AsyncTCP</td><td>3.12.1, 3.6.1</td><td>Settings page (device only). Maintained successors of the forks the original used.</td></tr><tr><td>SDL2, libcurl</td><td>system</td><td>Window and networking (emulator only)</td></tr></table></div>
+<p>We stay on platform 8.0.0 rather than 9.0.0 because 9 brings Arduino core 4, a major release from late 2026 that already broke the original project. Upgrade deliberately: change one version, build all three targets, run the tests.</p>
+
+<h2>Commands</h2>
+<pre><code>pio run -e sim                     # build the emulator
+.pio/build/sim/program             # run it
+pio test -e sim                    # unit tests, on the Mac
+
+pio run                            # build firmware (two-socket board)
+pio run -t upload                  # build and flash
+pio device monitor                 # serial log; Ctrl-C to quit
+pio run -t erase                   # wipe the whole flash, settings included
+
+pio run -e cyd -t upload           # same, for the one-socket board</code></pre>
+<p>For scale: a clean emulator build took 22 seconds here and a clean firmware build about 65, with all targets building at once. Later builds only recompile what changed.</p>
+
+</main>
+</body>
+</html>

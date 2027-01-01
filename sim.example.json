@@ -1,0 +1,11 @@
+{
+  "airport": "SRQ",
+  "range-nm": "20",
+  "latitude": "",
+  "longitude": "",
+  "opensky-id": "",
+  "opensky-secret": "",
+  "scanline": "true",
+  "infotext": "true",
+  "triangle": "true"
+}
